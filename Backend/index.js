@@ -7,37 +7,73 @@ const expenseRoutes = require("./routes/expenses");
 
 const app = express();
 
-// Middleware
-app.use(cors());
+const allowedOrigins = (process.env.CORS_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error("Not allowed by CORS"));
+  },
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
-// MongoDB Atlas connection
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => console.log("MongoDB Atlas Connected"))
-  .catch((err) => console.log(err));
+const connectToDatabase = async () => {
+  if (!process.env.MONGO_URI) {
+    throw new Error("MONGO_URI is missing. Add it in your environment variables.");
+  }
 
-// Routes
-app.use("/expenses", expenseRoutes);
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
+  }
 
-// Health check
-app.get("/", (req, res) => {
-  res.send("Expense Tracker API is running...");
+  return mongoose.connect(process.env.MONGO_URI);
+};
+
+app.use(async (req, res, next) => {
+  try {
+    await connectToDatabase();
+    next();
+  } catch (error) {
+    next(error);
+  }
 });
 
-// 404 handler
+app.use("/expenses", expenseRoutes);
+
+app.get("/", (req, res) => {
+  res.status(200).json({
+    message: "Expense Tracker API is running",
+    status: "ok",
+  });
+});
+
 app.use((req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
 
-// Global error handler
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(500).json({ error: "Something went wrong" });
+
+  if (err.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: err.message });
+  }
+
+  return res.status(500).json({ error: err.message || "Something went wrong" });
 });
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+if (process.env.VERCEL !== "1") {
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
 module.exports = app;
